@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButtonColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +77,13 @@ import com.dimguard.firewall.model.ActiveNetworkType
 import com.dimguard.firewall.model.AppFilter
 import com.dimguard.firewall.ui.components.AppIconImage
 import kotlinx.coroutines.launch
+
+private val RowDividerModifier = Modifier.padding(start = 58.dp)
+private val RowItemModifier = Modifier
+    .fillMaxWidth()
+    .padding(vertical = 10.dp)
+private val ToggleButtonSizeModifier = Modifier.size(48.dp)
+private val ToggleIconSizeModifier = Modifier.size(22.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,7 +105,20 @@ fun FirewallScreen(
     onShowBackgroundCard: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+
+    val colorScheme = MaterialTheme.colorScheme
+    val bodySmallStyle = MaterialTheme.typography.bodySmall
+    val packageTextStyle = remember(bodySmallStyle) {
+        bodySmallStyle.copy(fontFamily = FontFamily.Monospace)
+    }
+    val networkToggleColors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+        containerColor = colorScheme.surfaceVariant,
+        contentColor = colorScheme.secondary,
+        checkedContainerColor = colorScheme.errorContainer,
+        checkedContentColor = colorScheme.error
+    )
 
     var overflowExpanded by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
@@ -190,13 +213,14 @@ fun FirewallScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "summary_card") {
+            item(key = "summary_card", contentType = "summary_card") {
                 FirewallSummaryCard(
                     firewallEnabled = uiState.firewallEnabled,
                     isVpnRunning = uiState.isVpnRunning,
@@ -208,7 +232,7 @@ fun FirewallScreen(
             }
 
             if (uiState.showBackgroundHelperCard) {
-                item(key = "background_helper") {
+                item(key = "background_helper", contentType = "background_helper") {
                     BackgroundProtectionCard(
                         onExemptBattery = onRequestBatteryExemption,
                         onOpenBackgroundSettings = onOpenBackgroundSettings,
@@ -217,7 +241,7 @@ fun FirewallScreen(
                 }
             }
 
-            item(key = "search_bar") {
+            item(key = "search_bar", contentType = "search_bar") {
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = onSearchQueryChanged,
@@ -244,7 +268,7 @@ fun FirewallScreen(
                 )
             }
 
-            item(key = "filter_row") {
+            item(key = "filter_row", contentType = "filter_row") {
                 FilterControlsRow(
                     selectedFilter = uiState.selectedFilter,
                     showSystemApps = uiState.showSystemApps,
@@ -252,7 +276,7 @@ fun FirewallScreen(
                 )
             }
 
-            item(key = "column_headers") {
+            item(key = "column_headers", contentType = "column_headers") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -282,7 +306,7 @@ fun FirewallScreen(
             }
 
             if (uiState.isLoading) {
-                item(key = "loading_state") {
+                item(key = "loading_state", contentType = "loading_state") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -293,7 +317,7 @@ fun FirewallScreen(
                     }
                 }
             } else if (uiState.visibleApps.isEmpty()) {
-                item(key = "empty_state") {
+                item(key = "empty_state", contentType = "empty_state") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -318,16 +342,19 @@ fun FirewallScreen(
             } else {
                 items(
                     items = uiState.visibleApps,
-                    key = { it.app.packageName }
+                    key = { it.app.packageName },
+                    contentType = { "app_rule_row" }
                 ) { row ->
                     AppRuleRow(
                         item = row,
-                        onToggleWifi = { onToggleWifiRule(row.app.packageName) },
-                        onToggleMobile = { onToggleMobileRule(row.app.packageName) }
+                        packageTextStyle = packageTextStyle,
+                        toggleColors = networkToggleColors,
+                        onToggleWifi = onToggleWifiRule,
+                        onToggleMobile = onToggleMobileRule
                     )
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(start = 58.dp)
+                        modifier = RowDividerModifier
                     )
                 }
             }
@@ -601,13 +628,13 @@ private fun FilterControlsRow(
 @Composable
 private fun AppRuleRow(
     item: AppRuleRowItem,
-    onToggleWifi: () -> Unit,
-    onToggleMobile: () -> Unit
+    packageTextStyle: TextStyle,
+    toggleColors: IconToggleButtonColors,
+    onToggleWifi: (String) -> Unit,
+    onToggleMobile: (String) -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
+        modifier = RowItemModifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
         AppIconImage(
@@ -638,7 +665,7 @@ private fun AppRuleRow(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = item.app.packageName,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                style = packageTextStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -648,6 +675,7 @@ private fun AppRuleRow(
         Spacer(modifier = Modifier.width(8.dp))
 
         NetworkToggleIcon(
+            packageName = item.app.packageName,
             blocked = item.blockWifi,
             allowedIcon = Icons.Rounded.Wifi,
             blockedIcon = Icons.Rounded.WifiOff,
@@ -656,12 +684,14 @@ private fun AppRuleRow(
             } else {
                 "Wi-Fi allowed for ${item.app.label}"
             },
+            colors = toggleColors,
             onToggle = onToggleWifi
         )
 
         Spacer(modifier = Modifier.width(8.dp))
 
         NetworkToggleIcon(
+            packageName = item.app.packageName,
             blocked = item.blockMobile,
             allowedIcon = Icons.Rounded.SignalCellularAlt,
             blockedIcon = Icons.Rounded.SignalCellularOff,
@@ -670,6 +700,7 @@ private fun AppRuleRow(
             } else {
                 "Mobile Data allowed for ${item.app.label}"
             },
+            colors = toggleColors,
             onToggle = onToggleMobile
         )
     }
@@ -677,27 +708,24 @@ private fun AppRuleRow(
 
 @Composable
 private fun NetworkToggleIcon(
+    packageName: String,
     blocked: Boolean,
     allowedIcon: androidx.compose.ui.graphics.vector.ImageVector,
     blockedIcon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
-    onToggle: () -> Unit
+    colors: IconToggleButtonColors,
+    onToggle: (String) -> Unit
 ) {
     FilledTonalIconToggleButton(
         checked = blocked,
-        onCheckedChange = { onToggle() },
-        modifier = Modifier.size(48.dp),
-        colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.secondary,
-            checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
-            checkedContentColor = MaterialTheme.colorScheme.error
-        )
+        onCheckedChange = { onToggle(packageName) },
+        modifier = ToggleButtonSizeModifier,
+        colors = colors
     ) {
         Icon(
             imageVector = if (blocked) blockedIcon else allowedIcon,
             contentDescription = description,
-            modifier = Modifier.size(22.dp)
+            modifier = ToggleIconSizeModifier
         )
     }
 }

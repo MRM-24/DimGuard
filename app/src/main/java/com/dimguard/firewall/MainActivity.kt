@@ -14,6 +14,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dimguard.firewall.service.FirewallRuntimeState
 import com.dimguard.firewall.ui.FirewallScreen
 import com.dimguard.firewall.ui.FirewallViewModel
 import com.dimguard.firewall.ui.theme.DimGuardTheme
@@ -94,8 +95,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleTileLaunchIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_REQUEST_ENABLE_VPN, false) == true) {
-            intent.removeExtra(EXTRA_REQUEST_ENABLE_VPN)
+        val token = intent?.getStringExtra(EXTRA_TILE_ENABLE_TOKEN) ?: return
+        intent.removeExtra(EXTRA_TILE_ENABLE_TOKEN)
+        if (FirewallRuntimeState.consumeTileEnableToken(token)) {
             beginEnableFirewallFlow()
         }
     }
@@ -124,6 +126,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val EXTRA_REQUEST_ENABLE_VPN = "com.dimguard.firewall.EXTRA_REQUEST_ENABLE_VPN"
+        const val EXTRA_TILE_ENABLE_TOKEN = "com.dimguard.firewall.EXTRA_TILE_ENABLE_TOKEN"
     }
 }

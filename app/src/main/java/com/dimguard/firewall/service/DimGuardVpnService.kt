@@ -46,6 +46,7 @@ class DimGuardVpnService : VpnService() {
 
     private var lastAppliedNetwork: ActiveNetworkType? = null
     private var lastAppliedBlocked: Set<String>? = null
+    private var isForegroundActive = false
 
     private val repository by lazy { (application as DimGuardApp).repository }
 
@@ -64,8 +65,16 @@ class DimGuardVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_START, ACTION_RELOAD, null -> {
-                val initialNetwork = NetworkMonitor.getCurrentNetworkType(this)
-                promoteToForeground(initialNetwork, 0)
+                if (intent?.action == ACTION_START &&
+                    vpnInterface != null &&
+                    monitorJob?.isActive == true
+                ) {
+                    return START_STICKY
+                }
+                if (!isForegroundActive) {
+                    val initialNetwork = NetworkMonitor.getCurrentNetworkType(this)
+                    promoteToForeground(initialNetwork, 0)
+                }
                 startRuleAndNetworkObserver()
                 return START_STICKY
             }
@@ -110,6 +119,40 @@ class DimGuardVpnService : VpnService() {
             return
         }
 
+        val established = establishVpnTunnel(blockedForActive)
+        if (established == null) {
+            // VPN consent was revoked or unavailable
+            repository.setFirewallEnabled(false)
+            stopFirewallInternal()
+            return
+        }
+        val (newInterface, addedBlockedCount) = established
+
+        val previousInterface = vpnInterface
+        val previousDrain = packetDrainJob
+
+        vpnInterface = newInterface
+        lastAppliedNetwork = network
+        lastAppliedBlocked = blockedForActive
+
+        packetDrainJob = launchPacketSink(newInterface)
+
+        // Close previous TUN after the new one is active for seamless handoff
+        previousDrain?.cancel()
+        runCatching { previousInterface?.close() }
+
+        FirewallRuntimeState.update(
+            isRunning = true,
+            activeNetwork = network,
+            activeBlockedCount = addedBlockedCount
+        )
+        updateNotification(network, addedBlockedCount)
+        requestTileRefresh()
+    }
+
+    private fun establishVpnTunnel(
+        blockedForActive: Set<String>
+    ): Pair<ParcelFileDescriptor, Int>? {
         val builder = Builder()
             .setSession("DimGuard Local Firewall")
             .setMtu(1500)
@@ -117,6 +160,10 @@ class DimGuardVpnService : VpnService() {
             .addAddress(LOCAL_IPV6_ADDRESS, 128)
             .addRoute("0.0.0.0", 0)
             .addRoute("::", 0)
+            // Sink DNS servers keep DNS queries from blocked apps inside the local TUN packet sink
+            // so blocked apps cannot leak DNS lookups outside the VPN interface.
+            .addDnsServer(LOCAL_DNS_IPV4)
+            .addDnsServer(LOCAL_DNS_IPV6)
             .setBlocking(true)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -144,34 +191,8 @@ class DimGuardVpnService : VpnService() {
             runCatching { builder.addAllowedApplication(packageName) }
         }
 
-        val newInterface = runCatching { builder.establish() }.getOrNull()
-        if (newInterface == null) {
-            // VPN consent was revoked or unavailable
-            repository.setFirewallEnabled(false)
-            stopFirewallInternal()
-            return
-        }
-
-        val previousInterface = vpnInterface
-        val previousDrain = packetDrainJob
-
-        vpnInterface = newInterface
-        lastAppliedNetwork = network
-        lastAppliedBlocked = blockedForActive
-
-        packetDrainJob = launchPacketSink(newInterface)
-
-        // Close previous TUN after the new one is active for seamless handoff
-        previousDrain?.cancel()
-        runCatching { previousInterface?.close() }
-
-        FirewallRuntimeState.update(
-            isRunning = true,
-            activeNetwork = network,
-            activeBlockedCount = addedBlockedCount
-        )
-        updateNotification(network, addedBlockedCount)
-        requestTileRefresh()
+        val pfd = runCatching { builder.establish() }.getOrNull() ?: return null
+        return pfd to addedBlockedCount
     }
 
     private fun launchPacketSink(pfd: ParcelFileDescriptor): Job {
@@ -207,6 +228,7 @@ class DimGuardVpnService : VpnService() {
         FirewallRuntimeState.markStopped(currentNetwork)
         requestTileRefresh()
 
+        isForegroundActive = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -224,6 +246,8 @@ class DimGuardVpnService : VpnService() {
         monitorJob?.cancel()
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+        isForegroundActive = false
+        FirewallRuntimeState.markStopped(NetworkMonitor.getCurrentNetworkType(this))
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -236,6 +260,7 @@ class DimGuardVpnService : VpnService() {
             0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, foregroundType)
+        isForegroundActive = true
     }
 
     private fun updateNotification(network: ActiveNetworkType, blockedCount: Int) {
@@ -315,12 +340,22 @@ class DimGuardVpnService : VpnService() {
         private const val NOTIFICATION_ID = 1042
         private const val LOCAL_IPV4_ADDRESS = "10.215.173.1"
         private const val LOCAL_IPV6_ADDRESS = "fd00:1:fd00:1:fd00:1:fd00:1"
+        private const val LOCAL_DNS_IPV4 = "10.10.10.10"
+        private const val LOCAL_DNS_IPV6 = "fd00:10:10::1"
 
         fun start(context: Context) {
+            if (!FirewallRuntimeState.tryBeginStart()) {
+                return
+            }
             val intent = Intent(context, DimGuardVpnService::class.java).apply {
                 action = ACTION_START
             }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (t: Throwable) {
+                FirewallRuntimeState.clearStarting()
+                throw t
+            }
         }
 
         fun stop(context: Context) {

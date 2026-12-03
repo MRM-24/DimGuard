@@ -1,4 +1,5 @@
 import java.io.File
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -15,23 +16,41 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0.0"
+        versionName = "1.0"
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
-    val keystorePath = System.getenv("KEYSTORE_FILE")
-    val hasReleaseSigning = !keystorePath.isNullOrBlank() && File(keystorePath).exists()
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = Properties().apply {
+        if (keystorePropsFile.exists()) {
+            val text = keystorePropsFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+            text.reader().use { load(it) }
+        }
+    }
+
+    val envKeystorePath = System.getenv("KEYSTORE_FILE")
+    val propKeystorePath = keystoreProps.getProperty("storeFile")
+    val resolvedKeystoreFile = when {
+        !envKeystorePath.isNullOrBlank() && File(envKeystorePath).exists() -> File(envKeystorePath)
+        !propKeystorePath.isNullOrBlank() && rootProject.file(propKeystorePath).exists() ->
+            rootProject.file(propKeystorePath)
+        else -> null
+    }
+    val hasReleaseSigning = resolvedKeystoreFile != null
 
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = File(keystorePath!!)
+                storeFile = resolvedKeystoreFile!!
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
+                    ?: keystoreProps.getProperty("storePassword")
                 keyAlias = System.getenv("KEY_ALIAS")
+                    ?: keystoreProps.getProperty("keyAlias")
                 keyPassword = System.getenv("KEY_PASSWORD")
+                    ?: keystoreProps.getProperty("keyPassword")
             }
         }
     }

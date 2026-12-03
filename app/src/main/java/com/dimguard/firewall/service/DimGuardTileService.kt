@@ -1,5 +1,6 @@
 package com.dimguard.firewall.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.VpnService
@@ -24,6 +25,7 @@ class DimGuardTileService : TileService() {
         syncTileUi()
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val repository = (application as DimGuardApp).repository
@@ -46,10 +48,11 @@ class DimGuardTileService : TileService() {
             DimGuardVpnService.start(applicationContext)
             updateTileState(active = true, subtitleText = getString(R.string.qs_tile_active_subtitle))
         } else {
-            // VPN consent has not been granted yet; open MainActivity to prompt cleanly
+            // VPN consent has not been granted yet; open MainActivity with a one-time in-memory token
+            val token = FirewallRuntimeState.issueTileEnableToken()
             val launchIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra(MainActivity.EXTRA_REQUEST_ENABLE_VPN, true)
+                putExtra(MainActivity.EXTRA_TILE_ENABLE_TOKEN, token)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pendingIntent = PendingIntent.getActivity(

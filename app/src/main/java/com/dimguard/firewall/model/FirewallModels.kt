@@ -1,5 +1,7 @@
 package com.dimguard.firewall.model
 
+import androidx.compose.runtime.Immutable
+
 enum class ActiveNetworkType(val displayLabel: String) {
     WIFI("Wi-Fi"),
     MOBILE("Mobile Data"),
@@ -13,13 +15,17 @@ enum class AppFilter(val label: String) {
     SYSTEM("System Apps")
 }
 
+@Immutable
 data class InstalledApp(
     val packageName: String,
     val label: String,
     val isSystemApp: Boolean,
-    val uid: Int
+    val uid: Int,
+    val searchLabelLower: String = label.lowercase(),
+    val searchPackageLower: String = packageName.lowercase()
 )
 
+@Immutable
 data class FirewallPreferences(
     val firewallEnabled: Boolean = false,
     val blockedWifi: Set<String> = emptySet(),

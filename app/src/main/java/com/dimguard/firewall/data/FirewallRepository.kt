@@ -2,6 +2,7 @@ package com.dimguard.firewall.data
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -119,6 +120,15 @@ class FirewallRepository(private val context: Context) {
     suspend fun loadInstalledApps(): List<InstalledApp> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val selfPackage = context.packageName
+
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launcherPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(launcherIntent, 0)
+        }.mapNotNullTo(HashSet()) { it.activityInfo?.packageName }
+
         val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getInstalledPackages(
                 PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
@@ -134,7 +144,7 @@ class FirewallRepository(private val context: Context) {
 
             val requestsInternet = pkgInfo.requestedPermissions
                 ?.contains(Manifest.permission.INTERNET) == true
-            val hasLauncher = pm.getLaunchIntentForPackage(pkgInfo.packageName) != null
+            val hasLauncher = pkgInfo.packageName in launcherPackages
 
             if (!requestsInternet && !hasLauncher) return@mapNotNull null
 
@@ -147,6 +157,6 @@ class FirewallRepository(private val context: Context) {
                 isSystemApp = isSystem,
                 uid = appInfo.uid
             )
-        }.sortedWith(compareBy<InstalledApp> { it.label.lowercase() }.thenBy { it.packageName })
+        }.sortedWith(compareBy<InstalledApp> { it.searchLabelLower }.thenBy { it.searchPackageLower })
     }
 }

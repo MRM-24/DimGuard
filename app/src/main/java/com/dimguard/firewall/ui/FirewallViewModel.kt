@@ -1,6 +1,7 @@
 package com.dimguard.firewall.ui
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dimguard.firewall.DimGuardApp
@@ -12,13 +13,17 @@ import com.dimguard.firewall.service.DimGuardVpnService
 import com.dimguard.firewall.service.FirewallRuntimeState
 import com.dimguard.firewall.util.BackgroundSettingsHelper
 import com.dimguard.firewall.util.NetworkMonitor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@Immutable
 data class AppRuleRowItem(
     val app: InstalledApp,
     val blockWifi: Boolean,
@@ -27,6 +32,7 @@ data class AppRuleRowItem(
     val isAnyBlocked: Boolean get() = blockWifi || blockMobile
 }
 
+@Immutable
 data class FirewallUiState(
     val isLoading: Boolean = true,
     val firewallEnabled: Boolean = false,
@@ -58,8 +64,20 @@ class FirewallViewModel(application: Application) : AndroidViewModel(application
 
     private val activeNetworkFlow = NetworkMonitor.observeActiveNetwork(appContext)
 
-    private data class CoreInputs(
+    private data class InstalledAppsIndex(
         val apps: List<InstalledApp>,
+        val packageSet: Set<String>
+    )
+
+    private val installedAppsIndexFlow = installedApps.map { apps ->
+        InstalledAppsIndex(
+            apps = apps,
+            packageSet = apps.mapTo(HashSet(apps.size)) { it.packageName }
+        )
+    }
+
+    private data class CoreInputs(
+        val appsIndex: InstalledAppsIndex,
         val loading: Boolean,
         val prefs: FirewallPreferences,
         val network: ActiveNetworkType,
@@ -67,14 +85,14 @@ class FirewallViewModel(application: Application) : AndroidViewModel(application
     )
 
     private val coreInputsFlow = combine(
-        installedApps,
+        installedAppsIndexFlow,
         isLoading,
         repository.preferencesFlow,
         activeNetworkFlow,
         FirewallRuntimeState.snapshot
-    ) { apps, loading, prefs, network, snapshot ->
+    ) { appsIndex, loading, prefs, network, snapshot ->
         CoreInputs(
-            apps = apps,
+            appsIndex = appsIndex,
             loading = loading,
             prefs = prefs,
             network = network,
@@ -90,38 +108,45 @@ class FirewallViewModel(application: Application) : AndroidViewModel(application
     ) { core, query, filter, batteryExempt ->
         val prefs = core.prefs
         val normalizedQuery = query.trim().lowercase()
+        val apps = core.appsIndex.apps
+        val installedPkgSet = core.appsIndex.packageSet
 
-        val rows = core.apps.map { app ->
-            AppRuleRowItem(
-                app = app,
-                blockWifi = app.packageName in prefs.blockedWifi,
-                blockMobile = app.packageName in prefs.blockedMobile
-            )
-        }
-
-        val installedPkgSet = core.apps.asSequence().map { it.packageName }.toHashSet()
         val activeBlockedCount = when (core.network) {
             ActiveNetworkType.WIFI -> prefs.blockedWifi.count { it in installedPkgSet }
             ActiveNetworkType.MOBILE -> prefs.blockedMobile.count { it in installedPkgSet }
             ActiveNetworkType.NONE -> 0
         }
-        val totalRulesCount = (prefs.blockedWifi + prefs.blockedMobile).count { it in installedPkgSet }
+        val totalRulesCount = prefs.blockedWifi.count { it in installedPkgSet } +
+            prefs.blockedMobile.count { it !in prefs.blockedWifi && it in installedPkgSet }
 
-        val filtered = rows.filter { item ->
-            val systemVisibilityPass = when (filter) {
-                AppFilter.SYSTEM -> item.app.isSystemApp
-                AppFilter.USER -> !item.app.isSystemApp
-                AppFilter.BLOCKED -> item.isAnyBlocked && (prefs.showSystemApps || !item.app.isSystemApp)
-                AppFilter.ALL -> prefs.showSystemApps || !item.app.isSystemApp
-            }
+        val visibleRows = buildList(apps.size) {
+            for (app in apps) {
+                val blockWifi = app.packageName in prefs.blockedWifi
+                val blockMobile = app.packageName in prefs.blockedMobile
+                val anyBlocked = blockWifi || blockMobile
 
-            if (!systemVisibilityPass) return@filter false
+                val systemVisibilityPass = when (filter) {
+                    AppFilter.SYSTEM -> app.isSystemApp
+                    AppFilter.USER -> !app.isSystemApp
+                    AppFilter.BLOCKED -> anyBlocked && (prefs.showSystemApps || !app.isSystemApp)
+                    AppFilter.ALL -> prefs.showSystemApps || !app.isSystemApp
+                }
+                if (!systemVisibilityPass) continue
 
-            if (normalizedQuery.isEmpty()) {
-                true
-            } else {
-                item.app.label.lowercase().contains(normalizedQuery) ||
-                    item.app.packageName.lowercase().contains(normalizedQuery)
+                if (normalizedQuery.isNotEmpty() &&
+                    !app.searchLabelLower.contains(normalizedQuery) &&
+                    !app.searchPackageLower.contains(normalizedQuery)
+                ) {
+                    continue
+                }
+
+                add(
+                    AppRuleRowItem(
+                        app = app,
+                        blockWifi = blockWifi,
+                        blockMobile = blockMobile
+                    )
+                )
             }
         }
 
@@ -138,13 +163,15 @@ class FirewallViewModel(application: Application) : AndroidViewModel(application
             autoStartOnBoot = prefs.autoStartOnBoot,
             isBatteryExempt = batteryExempt,
             showBackgroundHelperCard = !batteryExempt && !prefs.backgroundCardDismissed,
-            visibleApps = filtered
+            visibleApps = visibleRows
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = FirewallUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = FirewallUiState()
+        )
 
     init {
         refreshInstalledApps()
