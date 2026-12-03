@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DimGuard</string>
+    <string name="notification_channel_name">Firewall Protection</string>
+    <string name="notification_channel_desc">Persistent status notification keeping the local firewall service active in the background.</string>
+    <string name="notification_title_active">DimGuard Firewall Active</string>
+    <string name="notification_action_stop">Pause</string>
+    <string name="qs_tile_active_subtitle">Active</string>
+    <string name="qs_tile_inactive_subtitle">Off</string>
+</resources>
